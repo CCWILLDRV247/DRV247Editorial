@@ -9,6 +9,9 @@ export const PERSONALIZATION_QUERY_KEYS = [
   "interest",
   "interests",
   "location",
+  "pv",
+  "cars",
+  "int",
 ] as const;
 
 function paramHasValue(value: string | string[] | undefined): boolean {

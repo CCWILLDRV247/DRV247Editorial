@@ -9,6 +9,7 @@ import { ForYouTestStorageSync } from "./for-you-test-storage";
 
 function filterProfile(profile: ForYouTestProfile): ForYouTestProfile {
   return {
+    ...(profile.userId != null ? { userId: profile.userId } : {}),
     make: profile.make,
     makes: profile.makes,
     interests: profile.interests,
@@ -30,7 +31,7 @@ export function ForYouTestFilter({
 
   return (
     <>
-      <ForYouTestStorageSync query={initialQuery} />
+      <ForYouTestStorageSync query={initialQuery} userId={applied.userId} />
       <ForYouTestFilterPanel
         applied={applied}
         catalog={catalog}

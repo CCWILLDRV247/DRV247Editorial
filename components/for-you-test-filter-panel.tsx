@@ -1,9 +1,9 @@
 "use client";
 
 import {
-  FOR_YOU_TEST_STORAGE_KEY,
   forYouTestFilterSearchString,
   forYouTestFilterSummary,
+  persistForYouTestProfile,
   profileMakes,
   type ForYouTestCatalog,
   type ForYouTestProfile,
@@ -65,25 +65,24 @@ export function ForYouTestFilterPanel({
     if (!interests.includes(interest)) interests.push(interest);
   }
 
-  const persistQuery = (query: string) => {
-    if (query) window.localStorage.setItem(FOR_YOU_TEST_STORAGE_KEY, query);
-    else window.localStorage.removeItem(FOR_YOU_TEST_STORAGE_KEY);
-  };
-
   const applyFilters = () => {
     const profile: ForYouTestProfile = {
+      ...(applied.userId != null ? { userId: applied.userId } : {}),
       make: draftMakes[0],
       ...(draftMakes.length ? { makes: draftMakes } : {}),
       interests: draftInterests,
     };
     const query = forYouTestFilterSearchString(profile);
-    persistQuery(query);
+    persistForYouTestProfile(profile, window.localStorage);
     setOpen(false);
     router.push(query ? `${pathname}?${query}` : pathname);
   };
 
   const clearFilters = () => {
-    persistQuery("");
+    persistForYouTestProfile(
+      { interests: [], ...(applied.userId != null ? { userId: applied.userId } : {}) },
+      window.localStorage,
+    );
     setDraftMakes([]);
     setPickerMake("");
     setDraftInterests([]);

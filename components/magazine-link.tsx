@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { GaragePersonalizationIngest } from "@/components/garage-personalization-ingest";
 import {
   MAGAZINE_HISTORY_KEY,
   isMagazinePath,
@@ -70,6 +71,7 @@ export function MagazineQueryProvider({
 }) {
   return (
     <MagazineQueryContext.Provider value={testQuery}>
+      <GaragePersonalizationIngest />
       <MagazineHistorySync />
       {children}
     </MagazineQueryContext.Provider>

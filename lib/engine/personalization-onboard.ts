@@ -4,6 +4,7 @@ import {
   parseForYouTestProfile,
   type ForYouTestProfile,
 } from "./for-you-test";
+import { parseGaragePersonalization } from "./garage-personalization";
 
 /** Set when the first-visit interests modal has been dismissed or completed. */
 export const PERSONALIZATION_ONBOARDED_STORAGE_KEY = "drv247-personalization-onboarded";
@@ -28,14 +29,24 @@ function profileFromStoredQuery(storedQuery: string | null | undefined): ForYouT
   return parseForYouTestProfile(new URLSearchParams(raw));
 }
 
+function garageHandoffIsComplete(hash?: string | null, search?: string | null): boolean {
+  const garage =
+    parseGaragePersonalization(hash ?? "") ?? parseGaragePersonalization(search ?? "");
+  if (!garage) return false;
+  return garage.makes.length > 0 || garage.interests.length > 0;
+}
+
 /** Pure gate for the first-visit interests modal (client + unit tests). */
 export function shouldShowPersonalizationInterestsModal(input: {
   onboarded: boolean;
   urlProfile: ForYouTestProfile;
   storedQuery?: string | null;
+  hash?: string | null;
+  search?: string | null;
 }): boolean {
   if (input.onboarded) return false;
   if (forYouTestIsActive(input.urlProfile)) return false;
+  if (garageHandoffIsComplete(input.hash, input.search)) return false;
   const stored = profileFromStoredQuery(input.storedQuery ?? null);
   if (stored && forYouTestIsActive(stored)) return false;
   return true;
