@@ -10,8 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  FOR_YOU_TEST_STORAGE_KEY,
   forYouTestFilterSearchString,
+  persistForYouTestProfile,
   profileMakes,
   type ForYouTestCatalog,
   type ForYouTestProfile,
@@ -98,13 +98,13 @@ export function PersonalizationInterestsModal({
   const applyPersonalisation = () => {
     const makes = selectedMakes;
     const profile: ForYouTestProfile = {
+      ...(appliedProfile.userId != null ? { userId: appliedProfile.userId } : {}),
       make: makes[0],
       ...(makes.length ? { makes } : {}),
       interests: selected,
     };
     const query = forYouTestFilterSearchString(profile);
-    if (query) window.localStorage.setItem(FOR_YOU_TEST_STORAGE_KEY, query);
-    else window.localStorage.removeItem(FOR_YOU_TEST_STORAGE_KEY);
+    persistForYouTestProfile(profile, window.localStorage);
     markPersonalizationOnboardedStorage();
     onOpenChange(false);
     router.push(query ? `${pathname}?${query}` : pathname);

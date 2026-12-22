@@ -59,4 +59,16 @@ describe("personalization onboard", () => {
       false,
     );
   });
+
+  it("hides when garage hash already supplies a complete profile", () => {
+    assert.equal(
+      shouldShowPersonalizationInterestsModal({
+        onboarded: false,
+        urlProfile: empty,
+        storedQuery: null,
+        hash: "#pv=719&cars=porsche~911~2000~3600~petrol~silver~daily&int=track",
+      }),
+      false,
+    );
+  });
 });

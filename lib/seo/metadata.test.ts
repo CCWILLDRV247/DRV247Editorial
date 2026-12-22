@@ -27,6 +27,9 @@ describe("SEO personalization / noindex", () => {
     assert.equal(searchParamsHavePersonalizationFilters({ profile: "A" }), true);
     assert.equal(searchParamsHavePersonalizationFilters({ make: "" }), false);
     assert.equal(searchParamsHavePersonalizationFilters({ interest: ["Classic"] }), true);
+    assert.equal(searchParamsHavePersonalizationFilters({ pv: "719" }), true);
+    assert.equal(searchParamsHavePersonalizationFilters({ cars: "porsche~911" }), true);
+    assert.equal(searchParamsHavePersonalizationFilters({ int: "track" }), true);
   });
 
   it("returns noindex robots only for filtered URLs", () => {

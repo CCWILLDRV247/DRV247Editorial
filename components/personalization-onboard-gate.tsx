@@ -30,6 +30,8 @@ export function PersonalizationOnboardGate({
       onboarded,
       urlProfile,
       storedQuery,
+      hash: window.location.hash,
+      search: window.location.search,
     });
     if (show) setOpen(true);
   }, [urlProfile]);
@@ -43,6 +45,7 @@ export function PersonalizationOnboardGate({
       pathname={pathname}
       catalog={catalog}
       appliedProfile={{
+        ...(urlProfile.userId != null ? { userId: urlProfile.userId } : {}),
         make: urlProfile.make,
         makes: urlProfile.makes,
         interests: urlProfile.interests,

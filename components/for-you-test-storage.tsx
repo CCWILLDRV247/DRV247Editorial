@@ -1,16 +1,25 @@
 "use client";
 
+import { parseGaragePersonalization } from "@/lib/engine/garage-personalization";
+import {
+  parseForYouTestProfile,
+  persistForYouTestProfile,
+} from "@/lib/engine/for-you-test";
 import { useEffect } from "react";
-import { FOR_YOU_TEST_STORAGE_KEY } from "@/lib/engine/for-you-test";
 
 /** Best-effort localStorage sync when client JS runs; navigation does not depend on this. */
-export function ForYouTestStorageSync({ query }: { query: string }) {
+export function ForYouTestStorageSync({
+  query,
+  userId,
+}: {
+  query: string;
+  userId?: number;
+}) {
   useEffect(() => {
-    if (query) {
-      window.localStorage.setItem(FOR_YOU_TEST_STORAGE_KEY, query);
-      return;
-    }
-    window.localStorage.removeItem(FOR_YOU_TEST_STORAGE_KEY);
-  }, [query]);
+    if (parseGaragePersonalization(window.location.hash)) return;
+    const profile = parseForYouTestProfile(new URLSearchParams(query));
+    if (userId != null) profile.userId = userId;
+    persistForYouTestProfile(profile, window.localStorage);
+  }, [query, userId]);
   return null;
 }

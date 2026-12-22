@@ -4,6 +4,11 @@ import {
   VEHICLE_CATALOG,
   isKnownInterest,
 } from "./catalog";
+import {
+  parseGaragePersonalization,
+  parseGarageUserId,
+  type GaragePersonalization,
+} from "./garage-personalization";
 import { canonicalInterest, interestsMatch } from "./personalize";
 
 export const FOR_YOU_TEST_STORAGE_KEY = "drv247-for-you-test";
@@ -12,6 +17,8 @@ export type ForYouDemoId = "A" | "B" | "C" | "D";
 
 export type ForYouTestProfile = {
   preset?: ForYouDemoId;
+  /** Cross-experience identity from garage `pv`. Not used for ranking. */
+  userId?: number;
   /** First marque — kept for single-make call sites and demo presets. */
   make?: string;
   /** All selected marques (personalisation modal / filter panel). */
@@ -142,6 +149,7 @@ export function parseForYouTestProfile(
   const presetRaw = sanitizeFilterToken(get("profile") || get("preset")).toUpperCase();
   const preset = isForYouDemoId(presetRaw) ? presetRaw : undefined;
   const demo = preset ? FOR_YOU_DEMO_PROFILES[preset] : undefined;
+  const garage = parseGaragePersonalization(params);
   const interests = [
     ...new Set(
       [...(demo?.interests ?? []), ...getAll("interest")]
@@ -150,18 +158,29 @@ export function parseForYouTestProfile(
         .filter(Boolean),
     ),
   ];
-  if (demo && !get("make") && !getAll("make").length && !get("model") && !getAll("interest").length) {
+  if (
+    demo &&
+    !get("make") &&
+    !getAll("make").length &&
+    !get("model") &&
+    !getAll("interest").length &&
+    !garage?.hadCars &&
+    !garage?.hadInt
+  ) {
     const demoMakes = demo.make ? [demo.make] : [];
-    return {
-      preset: demo.preset,
-      make: demo.make,
-      ...(demoMakes.length ? { makes: demoMakes } : {}),
-      model: demo.model,
-      generation: demo.generation,
-      variant: demo.variant,
-      interests: [...demo.interests],
-      location: demo.location,
-    };
+    return applyGarageHandoffToProfile(
+      {
+        preset: demo.preset,
+        make: demo.make,
+        ...(demoMakes.length ? { makes: demoMakes } : {}),
+        model: demo.model,
+        generation: demo.generation,
+        variant: demo.variant,
+        interests: [...demo.interests],
+        location: demo.location,
+      },
+      garage,
+    );
   }
   const parsedMakes = uniqueMakes(
     getAll("make")
@@ -169,8 +188,10 @@ export function parseForYouTestProfile(
       .filter(Boolean),
   );
   const makes = parsedMakes.length ? parsedMakes : demo?.make ? [demo.make] : [];
-  return {
+  const userId = parseGarageUserId(get("pv"));
+  const profile: ForYouTestProfile = {
     ...(preset ? { preset } : {}),
+    ...(userId != null ? { userId } : {}),
     make: makes[0] || sanitizeFilterToken(get("make")) || demo?.make,
     ...(makes.length ? { makes } : {}),
     model: sanitizeFilterToken(get("model")) || demo?.model,
@@ -179,6 +200,31 @@ export function parseForYouTestProfile(
     interests: interests.length ? interests : (demo?.interests ?? []),
     location: sanitizeFilterToken(get("location")) || demo?.location,
   };
+  return applyGarageHandoffToProfile(profile, garage);
+}
+
+/** Garage `cars`/`int`/`pv` overlay. Ranking stays make + interest only. */
+export function applyGarageHandoffToProfile(
+  profile: ForYouTestProfile,
+  garage: GaragePersonalization | null,
+): ForYouTestProfile {
+  if (!garage) return profile;
+  const next: ForYouTestProfile = { ...profile };
+  if (garage.userId != null) next.userId = garage.userId;
+  if (garage.hadCars) {
+    next.make = garage.makes[0];
+    if (garage.makes.length) next.makes = garage.makes;
+    else {
+      delete next.make;
+      delete next.makes;
+    }
+    // v1: unique makes only — do not rank on model/year/cc/fuel/colour/usage.
+    delete next.model;
+    delete next.generation;
+    delete next.variant;
+  }
+  if (garage.hadInt) next.interests = garage.interests;
+  return next;
 }
 
 export function forYouTestIsActive(profile: ForYouTestProfile) {
@@ -255,6 +301,7 @@ export function forYouTestSummary(profile: ForYouTestProfile) {
   return parts.join(" · ");
 }
 
+/** In-app magazine query. Never includes `pv` (shareable story / nav URLs). */
 export function forYouTestSearchString(profile: ForYouTestProfile) {
   const params = new URLSearchParams();
   if (profile.preset) params.set("profile", profile.preset);
@@ -267,12 +314,85 @@ export function forYouTestSearchString(profile: ForYouTestProfile) {
   return params.toString();
 }
 
-/** Filter panel + localStorage: make and interests only (strips legacy dimensions). */
+/** Filter panel + magazine links: make and interests only (strips legacy dimensions and `pv`). */
 export function forYouTestFilterSearchString(profile: ForYouTestProfile) {
   const params = new URLSearchParams();
   for (const make of profileMakes(profile)) params.append("make", make);
   for (const interest of profile.interests) params.append("interest", interest);
   return params.toString();
+}
+
+/**
+ * localStorage payload. Same shape existing readers parse as URLSearchParams,
+ * plus optional `pv` for cross-experience identity. Never use this string on
+ * shareable magazine / story URLs.
+ */
+export function forYouTestStorageString(profile: ForYouTestProfile) {
+  const params = new URLSearchParams(forYouTestFilterSearchString(profile));
+  if (profile.userId != null) params.set("pv", String(profile.userId));
+  return params.toString();
+}
+
+export function mergeStoredUserId(
+  profile: ForYouTestProfile,
+  storedQuery?: string | null,
+): ForYouTestProfile {
+  if (profile.userId != null) return profile;
+  const raw = storedQuery?.trim();
+  if (!raw) return profile;
+  const stored = parseForYouTestProfile(new URLSearchParams(raw));
+  if (stored.userId == null) return profile;
+  return { ...profile, userId: stored.userId };
+}
+
+type ProfileStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
+/** Write make + interests + `pv` to `drv247-for-you-test`. Preserves stored userId when omitted. */
+export function persistForYouTestProfile(
+  profile: ForYouTestProfile,
+  storage: ProfileStorage,
+): string {
+  const next = mergeStoredUserId(profile, storage.getItem(FOR_YOU_TEST_STORAGE_KEY));
+  const query = forYouTestStorageString(next);
+  if (query) storage.setItem(FOR_YOU_TEST_STORAGE_KEY, query);
+  else storage.removeItem(FOR_YOU_TEST_STORAGE_KEY);
+  return query;
+}
+
+/**
+ * Hash is client-only; rewrite it to the existing make/interest query so ranking
+ * hydrates. Query-string garage handoff is already visible to SSR — persist only.
+ * `pv` stays in localStorage, not on the rewritten URL.
+ */
+export function garageHandoffFromLocation(input: {
+  pathname: string;
+  hash?: string;
+  search?: string;
+}): { profile: ForYouTestProfile; replaceHref?: string } | null {
+  const hash = input.hash?.trim() ?? "";
+  const search = input.search?.trim() ?? "";
+  const fromHash = parseGaragePersonalization(hash);
+  const fromSearch = parseGaragePersonalization(search);
+  const garage = fromHash ?? fromSearch;
+  if (!garage) return null;
+
+  const sourceParams = fromHash
+    ? new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash)
+    : new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const profile = parseForYouTestProfile(sourceParams);
+
+  if (fromHash) {
+    const filter = forYouTestFilterSearchString(profile);
+    return {
+      profile,
+      replaceHref: filter ? `${input.pathname}?${filter}` : input.pathname,
+    };
+  }
+  return { profile };
 }
 
 export function forYouTestFilterSummary(profile: ForYouTestProfile) {
