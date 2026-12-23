@@ -31,6 +31,25 @@ export function canonicalModel(
   return raw.trim();
 }
 
+/** Only when the gazetteer lists exactly one generation for this model. Never guess 964 vs 996. */
+export function soleCatalogGeneration(
+  make: string | null | undefined,
+  model: string | null | undefined,
+): string | null {
+  const makeName = canonicalMake(make);
+  const modelName = canonicalModel(makeName, model);
+  if (!makeName || !modelName) return null;
+  for (const record of VEHICLE_CATALOG) {
+    if (record.make !== makeName) continue;
+    for (const entry of record.models) {
+      if (entry.name !== modelName) continue;
+      const generations = entry.generations ?? [];
+      return generations.length === 1 ? generations[0] : null;
+    }
+  }
+  return null;
+}
+
 export function canonicalGeneration(
   make: string | null | undefined,
   model: string | null | undefined,

@@ -123,6 +123,48 @@ describe("fitment matcher", () => {
     assert.doesNotMatch(label ?? "", /Fits your/);
   });
 
+  it("caps garage Porsche 911 without generation at model, not 964 exact", () => {
+    const garage911 = {
+      ...vehicle,
+      id: "garage:porsche:911",
+      userId: "pv:719",
+      make: "Porsche",
+      model: "911",
+      generation: null,
+      variant: null,
+      year: null,
+      engine: null,
+    };
+    const row = fitment({
+      make: "Porsche",
+      model: "911",
+      generation: "964",
+      confidence: "exact",
+    });
+    const match = matchFitmentRow(garage911, row);
+    assert.equal(match?.effectiveConfidence, "model");
+  });
+
+  it("does not treat BMW 3 Series as an M3", () => {
+    const threeSeries = {
+      ...vehicle,
+      id: "garage:bmw:3series",
+      make: "BMW",
+      model: "3 series",
+      generation: null,
+      variant: null,
+      year: 2003,
+      engine: null,
+    };
+    const row = fitment({
+      make: "BMW",
+      model: "M3",
+      generation: "E46",
+      confidence: "generation",
+    });
+    assert.equal(matchFitmentRow(threeSeries, row), null);
+  });
+
   it("does not upgrade confidence", () => {
     assert.equal(capConfidence("model", "exact"), "model");
   });

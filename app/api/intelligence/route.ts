@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
 import { recommend } from "@/lib/intelligence";
-import type { BuildInput, Intent, MaintainInput } from "@/lib/intelligence/types";
+import {
+  parseGaragePersonalization,
+  parseGarageUserId,
+  uniqueCarsFromHandoff,
+} from "@/lib/intelligence/garage-handoff";
+import type {
+  BuildInput,
+  Intent,
+  MaintainInput,
+  RecommendVehicleInput,
+} from "@/lib/intelligence/types";
 import { INTENTS } from "@/lib/intelligence/types";
 
 export const runtime = "nodejs";
@@ -15,9 +25,39 @@ function parseObjectives(value: string | null): string[] {
     .filter(Boolean);
 }
 
+function vehicleFromSearchParams(searchParams: URLSearchParams): {
+  vehicleId?: string;
+  vehicle?: RecommendVehicleInput;
+} {
+  const make = searchParams.get("make")?.trim() ?? "";
+  const model = searchParams.get("model")?.trim() ?? "";
+  if (make && model) {
+    const yearRaw = searchParams.get("year");
+    const year = yearRaw && /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : null;
+    return { vehicle: { make, model, year } };
+  }
+  const vehicleId =
+    searchParams.get("vehicleId")?.trim() || searchParams.get("vehicle")?.trim() || "";
+  if (vehicleId) return { vehicleId };
+  const parsed = parseGaragePersonalization(searchParams);
+  const cars = uniqueCarsFromHandoff(parsed);
+  if (cars[0]) {
+    return {
+      vehicle: {
+        make: cars[0].make,
+        model: cars[0].model,
+        year: cars[0].year,
+        generation: cars[0].generation,
+      },
+    };
+  }
+  return {};
+}
+
 function fromSearchParams(searchParams: URLSearchParams) {
   const intent = (searchParams.get("intent") ?? "build") as Intent;
-  const vehicleId = searchParams.get("vehicleId") ?? searchParams.get("vehicle") ?? "";
+  const { vehicleId, vehicle } = vehicleFromSearchParams(searchParams);
+  const pv = parseGarageUserId(searchParams.get("pv") ?? "");
   const debug = searchParams.get("debug") === "1";
   const build: BuildInput | undefined =
     intent === "build"
@@ -43,7 +83,8 @@ function fromSearchParams(searchParams: URLSearchParams) {
   return {
     intent,
     vehicleId,
-    userId: searchParams.get("user") ?? undefined,
+    vehicle,
+    userId: searchParams.get("user") ?? (pv != null ? String(pv) : undefined),
     build,
     maintain,
     debug,
@@ -95,6 +136,7 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     intent?: Intent;
     vehicleId?: string;
+    vehicle?: RecommendVehicleInput;
     userId?: string;
     build?: BuildInput;
     maintain?: MaintainInput;
@@ -102,7 +144,8 @@ export async function POST(request: Request) {
   };
   return run({
     intent: body.intent ?? "build",
-    vehicleId: body.vehicleId ?? "",
+    vehicleId: body.vehicleId,
+    vehicle: body.vehicle,
     userId: body.userId,
     build: body.build,
     maintain: body.maintain,
@@ -112,7 +155,8 @@ export async function POST(request: Request) {
 
 async function run(payload: {
   intent: Intent;
-  vehicleId: string;
+  vehicleId?: string;
+  vehicle?: RecommendVehicleInput;
   userId?: string;
   build?: BuildInput;
   maintain?: MaintainInput;
@@ -127,13 +171,14 @@ async function run(payload: {
       { status: 400 },
     );
   }
-  if (!payload.vehicleId) {
-    return NextResponse.json({ error: "vehicleId is required" }, { status: 400 });
+  if (!payload.vehicleId && !(payload.vehicle?.make && payload.vehicle?.model)) {
+    return NextResponse.json({ error: "vehicle is required" }, { status: 400 });
   }
   try {
     const result = await recommend({
       intent: payload.intent,
       vehicleId: payload.vehicleId,
+      vehicle: payload.vehicle,
       userId: payload.userId,
       build: payload.build,
       maintain: payload.maintain,

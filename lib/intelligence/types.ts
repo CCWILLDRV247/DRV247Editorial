@@ -165,9 +165,17 @@ export type MaintainInput = {
   notes?: string;
 };
 
+export type RecommendVehicleInput = {
+  make: string;
+  model: string;
+  year?: number | null;
+  generation?: string | null;
+};
+
 export type RecommendInput = {
   intent: Intent;
-  vehicleId: string;
+  vehicleId?: string;
+  vehicle?: RecommendVehicleInput;
   userId?: string;
   build?: BuildInput;
   maintain?: MaintainInput;

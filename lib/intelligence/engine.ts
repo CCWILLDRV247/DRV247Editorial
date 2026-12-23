@@ -31,6 +31,7 @@ import { ensureLiveIntelligenceSources } from "./ingest";
 import { loadMaintainConfig, normaliseReplacementGrade, runMaintainPipeline } from "./maintain";
 import { REPLACEMENT_GRADES } from "./types";
 import { bestFitment } from "./fitment";
+import { garageVehicleFromInput, isGarageVehicleId } from "./garage-handoff";
 import type {
   FitmentConfidence,
   FitmentMatch,
@@ -51,10 +52,32 @@ function asFitment(row: typeof vehicleFitments.$inferSelect): VehicleFitmentRow 
   };
 }
 
-async function loadVehicle(vehicleId: string): Promise<GarageVehicle | null> {
+async function loadSeededVehicle(vehicleId: string): Promise<GarageVehicle | null> {
   const db = await getDb();
   const [row] = await db.select().from(demoVehicles).where(eq(demoVehicles.id, vehicleId)).limit(1);
   return row ?? null;
+}
+
+function resolveGarageVehicle(input: RecommendInput): GarageVehicle | null {
+  if (input.vehicle?.make && input.vehicle?.model) {
+    return garageVehicleFromInput(input.vehicle, input.userId);
+  }
+  return null;
+}
+
+async function resolveVehicle(input: RecommendInput): Promise<GarageVehicle> {
+  const garage = resolveGarageVehicle(input);
+  if (garage) return garage;
+  if (input.vehicleId) {
+    const seeded = await loadSeededVehicle(input.vehicleId);
+    if (seeded) return seeded;
+    throw new Error(`Unknown vehicle ${input.vehicleId}`);
+  }
+  throw new Error("vehicle is required");
+}
+
+function isSeededVehicle(vehicle: GarageVehicle): boolean {
+  return !isGarageVehicleId(vehicle.id);
 }
 
 async function loadSafety(db: Awaited<ReturnType<typeof getDb>>): Promise<{
@@ -202,20 +225,20 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
   }
   await ensureLiveIntelligenceSources();
   const db = await getDb();
-  const vehicle = await loadVehicle(input.vehicleId);
-  if (!vehicle) throw new Error(`Unknown vehicle ${input.vehicleId}`);
-  const userId = input.userId ?? vehicle.userId;
-  const [user] = await db.select().from(demoUsers).where(eq(demoUsers.id, userId)).limit(1);
-  if (!user) throw new Error(`Unknown user ${userId}`);
+  const vehicle = await resolveVehicle(input);
+  const seeded = isSeededVehicle(vehicle);
+  const persistUserId = seeded ? (input.userId ?? vehicle.userId) : vehicle.userId;
+  if (seeded) {
+    const [user] = await db.select().from(demoUsers).where(eq(demoUsers.id, persistUserId)).limit(1);
+    if (!user) throw new Error(`Unknown user ${persistUserId}`);
+  }
 
-  const interestRows = await db
-    .select()
-    .from(demoUserInterests)
-    .where(eq(demoUserInterests.userId, userId));
-  const modifications = await db
-    .select()
-    .from(vehicleModifications)
-    .where(eq(vehicleModifications.vehicleId, vehicle.id));
+  const interestRows = seeded
+    ? await db.select().from(demoUserInterests).where(eq(demoUserInterests.userId, persistUserId))
+    : [];
+  const modifications = seeded
+    ? await db.select().from(vehicleModifications).where(eq(vehicleModifications.vehicleId, vehicle.id))
+    : [];
   const { products: productRows, fitments } = await loadCandidates(db);
   const fitmentsByProduct = attachFitments(vehicle, productRows, fitments);
   const { classes, components } = await loadSafety(db);
@@ -268,13 +291,14 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
     });
 
     let buildId: string | undefined;
-    if (input.persist !== false) {
+    const persist = input.persist !== false && seeded;
+    if (persist) {
       buildId = `bld_proof_${vehicle.id}_${typeRow.slug}`;
       const now = Date.now();
       const existing = await db.select().from(builds).where(eq(builds.id, buildId)).limit(1);
       const values = {
         id: buildId,
-        userId,
+        userId: persistUserId,
         vehicleId: vehicle.id,
         name: input.build.name ?? typeRow.name,
         mode: "build" as const,
@@ -296,7 +320,7 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
       await persistResult({
         mode: "build",
         vehicle,
-        userId,
+        userId: persistUserId,
         buildId,
         cards: results,
         fitmentsByProduct,
@@ -354,7 +378,7 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
     components,
   });
 
-  if (input.persist !== false) {
+  if (input.persist !== false && seeded) {
     const requestId = `mnt_proof_${vehicle.id}_${typeRow.slug}_${input.maintain.component}_${gradeSlug}`;
     const now = Date.now();
     const existing = await db
@@ -364,7 +388,7 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
       .limit(1);
     const values = {
       id: requestId,
-      userId,
+      userId: persistUserId,
       vehicleId: vehicle.id,
       typeId: typeRow.id,
       componentId: componentRow?.id ?? null,
@@ -382,7 +406,7 @@ export async function recommend(input: RecommendInput): Promise<RecommendResult>
     await persistResult({
       mode: "maintain",
       vehicle,
-      userId,
+      userId: persistUserId,
       requestId,
       cards: results,
       fitmentsByProduct,

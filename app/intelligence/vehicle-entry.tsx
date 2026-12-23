@@ -1,13 +1,17 @@
 "use client";
 
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { FeatureTag } from "@/components/story-card";
+import {
+  intelligenceHandoffFromLocation,
+  persistIntelligenceGarage,
+  readIntelligenceGarage,
+  type IntelligenceGarageCar,
+} from "@/lib/intelligence/garage-handoff";
 import {
   BUILD_DEFAULTS,
   BUILD_TYPES,
   BUDGET_BANDS,
-  DEFAULT_VEHICLE_ID,
-  GARAGE_VEHICLES,
   MAINTAIN_DEFAULTS,
   MAINTENANCE_COMPONENTS,
   MAINTENANCE_TYPES,
@@ -75,8 +79,8 @@ function formatPrice(price: number | null, currency: string | null): string | nu
   }).format(price);
 }
 
-function vehicleTitle(vehicle: (typeof GARAGE_VEHICLES)[number]) {
-  return vehicle.label;
+function vehicleTitle(vehicle: IntelligenceGarageCar | undefined) {
+  return vehicle?.label ?? "Your car";
 }
 
 function fitmentTone(confidence: ApiCard["fitmentConfidence"]): "known" | "caution" | "hidden" {
@@ -85,8 +89,16 @@ function fitmentTone(confidence: ApiCard["fitmentConfidence"]): "known" | "cauti
   return "hidden";
 }
 
-export function VehicleEntry() {
-  const [vehicleId, setVehicleId] = useState<(typeof GARAGE_VEHICLES)[number]["id"]>(DEFAULT_VEHICLE_ID);
+export function VehicleEntry({
+  initialCars = [],
+  initialUserId,
+}: {
+  initialCars?: IntelligenceGarageCar[];
+  initialUserId?: number;
+}) {
+  const [cars, setCars] = useState<IntelligenceGarageCar[]>(initialCars);
+  const [userId, setUserId] = useState<number | undefined>(initialUserId);
+  const [vehicleId, setVehicleId] = useState(initialCars[0]?.id ?? "");
   const [intent, setIntent] = useState<Intent | null>(null);
   const [buildType, setBuildType] = useState(BUILD_DEFAULTS.type);
   const [objectives, setObjectives] = useState<string[]>(BUILD_DEFAULTS.objectives);
@@ -100,7 +112,36 @@ export function VehicleEntry() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ApiResult | null>(null);
 
-  const vehicle = GARAGE_VEHICLES.find((row) => row.id === vehicleId) ?? GARAGE_VEHICLES[0];
+  const vehicle = cars.find((row) => row.id === vehicleId) ?? cars[0];
+
+  useEffect(() => {
+    const fromUrl = intelligenceHandoffFromLocation({
+      pathname: window.location.pathname,
+      hash: window.location.hash,
+      search: window.location.search,
+    });
+    const stored = readIntelligenceGarage(window.localStorage);
+    const nextCars = fromUrl?.garage.cars.length
+      ? fromUrl.garage.cars
+      : stored?.cars.length
+        ? stored.cars
+        : initialCars;
+    const nextUserId = fromUrl?.garage.userId ?? stored?.userId ?? initialUserId;
+    if (fromUrl || stored) {
+      persistIntelligenceGarage(
+        { ...(nextUserId != null ? { userId: nextUserId } : {}), cars: nextCars },
+        window.localStorage,
+      );
+    }
+    setCars(nextCars);
+    setUserId(nextUserId);
+    setVehicleId((current) =>
+      nextCars.some((car) => car.id === current) ? current : (nextCars[0]?.id ?? ""),
+    );
+    if (fromUrl?.replaceHref) {
+      window.history.replaceState(null, "", fromUrl.replaceHref);
+    }
+  }, [initialCars, initialUserId]);
 
   const selectedObjectiveNames = useMemo(
     () =>
@@ -131,11 +172,20 @@ export function VehicleEntry() {
     setLoading(true);
     setError(null);
     try {
+      if (!vehicle) {
+        throw new Error("We need a car from your garage first.");
+      }
       const payload =
         intent === "build"
           ? {
               intent,
-              vehicleId,
+              vehicle: {
+                make: vehicle.make,
+                model: vehicle.model,
+                year: vehicle.year,
+                generation: vehicle.generation,
+              },
+              userId: userId != null ? String(userId) : undefined,
               debug: true,
               build: {
                 type: buildType,
@@ -147,7 +197,13 @@ export function VehicleEntry() {
             }
           : {
               intent,
-              vehicleId,
+              vehicle: {
+                make: vehicle.make,
+                model: vehicle.model,
+                year: vehicle.year,
+                generation: vehicle.generation,
+              },
+              userId: userId != null ? String(userId) : undefined,
               debug: true,
               maintain: {
                 type: maintainType,
@@ -207,72 +263,79 @@ export function VehicleEntry() {
           >
             Your car
           </h2>
-          <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
-            The seeded garage. One car at a time.
-          </p>
-          <div className="mt-6 grid gap-3 sm:grid-cols-3">
-            {GARAGE_VEHICLES.map((row) => {
-              const selected = row.id === vehicleId;
-              return (
-                <button
-                  key={row.id}
-                  type="button"
-                  onClick={() => {
-                    setVehicleId(row.id);
-                    setResult(null);
-                  }}
-                  aria-pressed={selected}
-                  className={`rounded-xl px-5 py-5 text-left transition ${
-                    selected
-                      ? "bg-[#1b1d1f] text-white"
-                      : "border border-[#1b1d1f] bg-white hover:bg-[#f3f3f3]"
-                  }`}
-                >
-                  <p
-                    className={`font-display text-lg font-bold uppercase leading-none ${
-                      selected ? "text-white/70" : "text-[#1b1d1f]/70"
-                    }`}
-                  >
-                    {row.owner}
-                  </p>
-                  <p className="mt-3 font-display text-[clamp(2.5rem,8vw,3.5rem)] font-black uppercase leading-[0.70] tracking-[-0.02em]">
-                    {row.generation}
-                  </p>
-                  <p className="mt-3 text-[18px] leading-[22px] tracking-[-0.36px]">
-                    {row.make} {row.model}
-                    {row.variant ? ` ${row.variant}` : ""}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
+          {cars.length ? (
+            <>
+              <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
+                From your garage. Make and model. One car at a time.
+              </p>
+              <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {cars.map((row) => {
+                  const selected = row.id === vehicleId;
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      onClick={() => {
+                        setVehicleId(row.id);
+                        setResult(null);
+                      }}
+                      aria-pressed={selected}
+                      className={`rounded-xl px-5 py-5 text-left transition ${
+                        selected
+                          ? "bg-[#1b1d1f] text-white"
+                          : "border border-[#1b1d1f] bg-white hover:bg-[#f3f3f3]"
+                      }`}
+                    >
+                      <p
+                        className={`font-display text-lg font-bold uppercase leading-none ${
+                          selected ? "text-white/70" : "text-[#1b1d1f]/70"
+                        }`}
+                      >
+                        {row.make}
+                      </p>
+                      <p className="mt-3 font-display text-[clamp(2.5rem,8vw,3.5rem)] font-black uppercase leading-[0.70] tracking-[-0.02em]">
+                        {row.displayModel}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
+              We have not received your garage yet. Open this page from DRV247 with your cars —
+              make and model — and we will work from those. We will not invent a demo car.
+            </p>
+          )}
         </section>
 
-        <section aria-labelledby="intent-heading">
-          <h2
-            id="intent-heading"
-            className="font-display text-[35px] font-extrabold uppercase leading-[0.64] tracking-[-0.02em]"
-          >
-            Two paths
-          </h2>
-          <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
-            Never one funnel.
-          </p>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2">
-            <PathCard
-              label="Build"
-              dek="Change it. Improve it. Make it yours."
-              selected={intent === "build"}
-              onClick={() => chooseIntent("build")}
-            />
-            <PathCard
-              label="Maintain"
-              dek="Keep it running. Replace it. Look after it."
-              selected={intent === "maintain"}
-              onClick={() => chooseIntent("maintain")}
-            />
-          </div>
-        </section>
+        {cars.length ? (
+          <section aria-labelledby="intent-heading">
+            <h2
+              id="intent-heading"
+              className="font-display text-[35px] font-extrabold uppercase leading-[0.64] tracking-[-0.02em]"
+            >
+              Two paths
+            </h2>
+            <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
+              Never one funnel.
+            </p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <PathCard
+                label="Build"
+                dek="Change it. Improve it. Make it yours."
+                selected={intent === "build"}
+                onClick={() => chooseIntent("build")}
+              />
+              <PathCard
+                label="Maintain"
+                dek="Keep it running. Replace it. Look after it."
+                selected={intent === "maintain"}
+                onClick={() => chooseIntent("maintain")}
+              />
+            </div>
+          </section>
+        ) : null}
 
         {intent === "build" ? (
           <section aria-labelledby="build-heading" className="space-y-6">
@@ -466,7 +529,7 @@ export function VehicleEntry() {
           </section>
         ) : null}
 
-        {intent ? (
+        {cars.length && intent ? (
           <div className="space-y-3">
             <button type="submit" disabled={loading} className={`${inkButtonClass} w-full sm:w-auto`}>
               {loading
@@ -477,11 +540,11 @@ export function VehicleEntry() {
             </button>
             <p className="font-display text-lg font-bold uppercase text-[#1b1d1f]/70">{pathSummary}</p>
           </div>
-        ) : (
+        ) : cars.length ? (
           <p className="text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
             Pick Build or Maintain to continue.
           </p>
-        )}
+        ) : null}
       </form>
 
       {error ? (
