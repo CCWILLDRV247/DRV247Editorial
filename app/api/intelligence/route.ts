@@ -48,6 +48,7 @@ function vehicleFromSearchParams(searchParams: URLSearchParams): {
         model: cars[0].model,
         year: cars[0].year,
         generation: cars[0].generation,
+        variant: cars[0].variant,
       },
     };
   }

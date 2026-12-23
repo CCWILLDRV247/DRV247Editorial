@@ -180,14 +180,15 @@ export function VehicleEntry({
           ? {
               intent,
               vehicle: {
-                make: vehicle.make,
-                model: vehicle.model,
-                year: vehicle.year,
-                generation: vehicle.generation,
-              },
-              userId: userId != null ? String(userId) : undefined,
-              debug: true,
-              build: {
+                          make: vehicle.make,
+                          model: vehicle.model,
+                          year: vehicle.year,
+                          generation: vehicle.generation,
+                          variant: vehicle.variant,
+                        },
+                        userId: userId != null ? String(userId) : undefined,
+                        debug: true,
+                        build: {
                 type: buildType,
                 objectives,
                 usage,
@@ -198,14 +199,15 @@ export function VehicleEntry({
           : {
               intent,
               vehicle: {
-                make: vehicle.make,
-                model: vehicle.model,
-                year: vehicle.year,
-                generation: vehicle.generation,
-              },
-              userId: userId != null ? String(userId) : undefined,
-              debug: true,
-              maintain: {
+                          make: vehicle.make,
+                          model: vehicle.model,
+                          year: vehicle.year,
+                          generation: vehicle.generation,
+                          variant: vehicle.variant,
+                        },
+                        userId: userId != null ? String(userId) : undefined,
+                        debug: true,
+                        maintain: {
                 type: maintainType,
                 component,
                 grade,
@@ -266,7 +268,7 @@ export function VehicleEntry({
           {cars.length ? (
             <>
               <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
-                From your garage. Make and model. One car at a time.
+                From your garage. Make, model, and derivative. One car at a time.
               </p>
               <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {cars.map((row) => {
@@ -296,6 +298,15 @@ export function VehicleEntry({
                       <p className="mt-3 font-display text-[clamp(2.5rem,8vw,3.5rem)] font-black uppercase leading-[0.70] tracking-[-0.02em]">
                         {row.displayModel}
                       </p>
+                      {row.displayDerivative ? (
+                        <p
+                          className={`mt-3 font-display text-[22px] font-bold uppercase leading-none tracking-[-0.02em] ${
+                            selected ? "text-white/80" : "text-[#1b1d1f]/80"
+                          }`}
+                        >
+                          {row.displayDerivative}
+                        </p>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -304,7 +315,8 @@ export function VehicleEntry({
           ) : (
             <p className="mt-4 max-w-xl text-[18px] leading-[22px] tracking-[-0.36px] text-[#1b1d1f]/70">
               We have not received your garage yet. Open this page from DRV247 with your cars —
-              make and model — and we will work from those. We will not invent a demo car.
+              make, model, and derivative — and we will work from those. We will not invent a
+              demo car.
             </p>
           )}
         </section>
@@ -631,7 +643,13 @@ function Results({
   gradeName: string;
 }) {
   const heading = intent === "build" ? "Recommended for your build" : "For this job";
-  const vehicleLine = [result.vehicle.year, result.vehicle.make, result.vehicle.model, result.vehicle.variant]
+  const vehicleLine = [
+    result.vehicle.year,
+    result.vehicle.make,
+    result.vehicle.model,
+    result.vehicle.generation,
+    result.vehicle.variant,
+  ]
     .filter(Boolean)
     .join(" ");
 

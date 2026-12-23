@@ -7,6 +7,7 @@ import {
   intelligenceGarageFromHandoff,
   intelligenceHandoffFromLocation,
   parseGaragePersonalization,
+  resolveGarageCarIdentity,
   uniqueCarsFromHandoff,
 } from "./garage-handoff";
 
@@ -68,14 +69,73 @@ describe("uniqueCarsFromHandoff", () => {
     );
   });
 
-  it("collapses two Porsche 911s and clears the year", () => {
+  it("collapses two Porsche 911s and clears the year when no derivative is sent", () => {
     const parsed = parseGaragePersonalization(CHRIS_GARAGE_URL);
     const nines = uniqueCarsFromHandoff(parsed).find((car) => car.model === "911");
     assert.ok(nines);
     assert.equal(nines.make, "Porsche");
     assert.equal(nines.year, null);
     assert.equal(nines.generation, null);
+    assert.equal(nines.displayDerivative, "");
     assert.equal(nines.id, garageVehicleId("Porsche", "911"));
+  });
+
+  it("keeps 911 and maps extra tokens to 964 Carrera 2", () => {
+    const parsed = parseGaragePersonalization(
+      "cars=porsche~911~1990~3600~petrol~grey~show%20car~964%20carrera%202",
+    );
+    const cars = uniqueCarsFromHandoff(parsed);
+    assert.equal(cars.length, 1);
+    assert.equal(cars[0]?.make, "Porsche");
+    assert.equal(cars[0]?.model, "911");
+    assert.equal(cars[0]?.generation, "964");
+    assert.equal(cars[0]?.variant, "carrera 2");
+    assert.equal(cars[0]?.displayModel, "911");
+    assert.equal(cars[0]?.displayDerivative, "964 Carrera 2");
+    assert.equal(cars[0]?.label, "Porsche 911 964 Carrera 2");
+    assert.equal(cars[0]?.id, garageVehicleId("Porsche", "911", "964", "carrera 2"));
+  });
+
+  it("does not drop 911 when derivative sits in the year slot", () => {
+    const parsed = parseGaragePersonalization(
+      "cars=porsche~911~964%20carrera%202~1990~3600~petrol~grey~show%20car",
+    );
+    const cars = uniqueCarsFromHandoff(parsed);
+    assert.equal(cars[0]?.model, "911");
+    assert.equal(cars[0]?.generation, "964");
+    assert.equal(cars[0]?.variant, "carrera 2");
+    assert.equal(cars[0]?.year, 1990);
+  });
+
+  it("recovers 911 when the app puts 964 Carrera 2 in the model slot", () => {
+    const parsed = parseGaragePersonalization(
+      "cars=porsche~964%20carrera%202~1990~3600~petrol~grey~show%20car",
+    );
+    const cars = uniqueCarsFromHandoff(parsed);
+    assert.equal(cars[0]?.make, "Porsche");
+    assert.equal(cars[0]?.model, "911");
+    assert.equal(cars[0]?.generation, "964");
+    assert.equal(cars[0]?.displayDerivative, "964 Carrera 2");
+  });
+
+  it("keeps two 911s apart when derivatives differ", () => {
+    const parsed = parseGaragePersonalization(
+      "cars=porsche~911~2000~3600~petrol~silver~daily~996,porsche~911~1990~3600~petrol~grey~show%20car~964%20carrera%202",
+    );
+    const cars = uniqueCarsFromHandoff(parsed);
+    assert.equal(cars.length, 2);
+    assert.deepEqual(
+      cars.map((car) => car.displayDerivative),
+      ["996", "964 Carrera 2"],
+    );
+  });
+
+  it("does not map BMW 3 Series onto M3 E46", () => {
+    const parsed = parseGaragePersonalization("cars=bmw~3%20series~2003~2171~petrol~silver~daily");
+    const cars = uniqueCarsFromHandoff(parsed);
+    assert.equal(cars[0]?.make, "BMW");
+    assert.equal(cars[0]?.model, "3 series");
+    assert.equal(cars[0]?.generation, null);
   });
 
   it("keeps a single car's year for fitment, not identity", () => {
@@ -131,6 +191,7 @@ describe("garageVehicleFromInput", () => {
     assert.equal(vehicle.id, "garage:porsche:911");
     assert.equal(vehicle.userId, "pv:719");
     assert.equal(vehicle.generation, null);
+    assert.equal(vehicle.variant, null);
     assert.equal(vehicle.year, null);
   });
 
@@ -138,6 +199,30 @@ describe("garageVehicleFromInput", () => {
     const f355 = garageVehicleFromInput({ make: "Ferrari", model: "f355" }, 719);
     assert.equal(f355.model, "F355");
     assert.equal(f355.generation, "F355");
-    assert.equal(f355.id, "garage:ferrari:f355");
+    assert.equal(f355.id, "garage:ferrari:f355:f355");
+  });
+
+  it("keeps an explicit 964 Carrera 2 on the in-memory vehicle", () => {
+    const vehicle = garageVehicleFromInput(
+      { make: "Porsche", model: "911", generation: "964", variant: "Carrera 2", year: 1990 },
+      719,
+    );
+    assert.equal(vehicle.model, "911");
+    assert.equal(vehicle.generation, "964");
+    assert.equal(vehicle.variant, "Carrera 2");
+    assert.equal(vehicle.year, 1990);
+    assert.equal(vehicle.id, "garage:porsche:911:964:carrera2");
+  });
+});
+
+describe("resolveGarageCarIdentity", () => {
+  it("parses a 964 Carrera 2 extra token without dropping 911", () => {
+    const parsed = parseGaragePersonalization(
+      "cars=porsche~911~1990~3600~petrol~grey~show%20car~964%20carrera%202",
+    );
+    const identity = resolveGarageCarIdentity(parsed!.vehicles[0]!);
+    assert.equal(identity?.model, "911");
+    assert.equal(identity?.generation, "964");
+    assert.equal(identity?.variant, "carrera 2");
   });
 });

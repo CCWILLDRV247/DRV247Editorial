@@ -170,6 +170,7 @@ export type RecommendVehicleInput = {
   model: string;
   year?: number | null;
   generation?: string | null;
+  variant?: string | null;
 };
 
 export type RecommendInput = {

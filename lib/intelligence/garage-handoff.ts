@@ -1,4 +1,13 @@
-import { canonicalMake, canonicalModel, foldIdentity, soleCatalogGeneration } from "./identity";
+import {
+  canonicalMake,
+  canonicalModel,
+  foldIdentity,
+  matchCatalogModel,
+  modelImpliedByGeneration,
+  soleCatalogGeneration,
+  splitGenerationVariant,
+  splitLeadingCatalogModel,
+} from "./identity";
 import type { RecommendVehicleInput } from "./types";
 
 /** Query/hash keys used by the DRV247 garage → Editorial/intelligence handoff. */
@@ -39,10 +48,12 @@ export type IntelligenceGarageCar = {
   make: string;
   model: string;
   displayModel: string;
-  /** First-seen year when this make+model appeared once. Null when two years collapsed. */
+  /** Generation + variant for the picker, e.g. "964 Carrera 2". Empty when none. */
+  displayDerivative: string;
+  /** First-seen year when this identity appeared once. Null when two years collapsed. */
   year: number | null;
-  /** Only when the gazetteer has a single generation for this model (F355). */
   generation: string | null;
+  variant: string | null;
   label: string;
 };
 
@@ -246,8 +257,16 @@ export function displayModelName(model: string): string {
     .join(" ");
 }
 
-export function garageVehicleId(make: string, model: string): string {
-  return `${GARAGE_VEHICLE_ID_PREFIX}${foldIdentity(make)}:${foldIdentity(model)}`;
+export function garageVehicleId(
+  make: string,
+  model: string,
+  generation?: string | null,
+  variant?: string | null,
+): string {
+  const parts = [foldIdentity(make), foldIdentity(model)];
+  if (generation?.trim()) parts.push(foldIdentity(generation));
+  if (variant?.trim()) parts.push(foldIdentity(variant));
+  return `${GARAGE_VEHICLE_ID_PREFIX}${parts.join(":")}`;
 }
 
 export function isGarageVehicleId(vehicleId: string | null | undefined): boolean {
@@ -266,6 +285,137 @@ function parseYear(raw: string | number | null | undefined): number | null {
   return n;
 }
 
+function isAttributeToken(value: string): boolean {
+  const folded = foldIdentity(value);
+  return [
+    "petrol",
+    "diesel",
+    "electric",
+    "hybrid",
+    "gas",
+    "petrolgas",
+    "white",
+    "silver",
+    "grey",
+    "gray",
+    "blue",
+    "red",
+    "black",
+    "green",
+    "yellow",
+    "orange",
+    "daily",
+    "weekend",
+    "show",
+    "showcar",
+    "track",
+    "work",
+  ].includes(folded);
+}
+
+function mergeVariant(left: string | null, right: string | null): string | null {
+  const a = left?.trim() || "";
+  const b = right?.trim() || "";
+  if (!a) return b || null;
+  if (!b) return a || null;
+  if (foldIdentity(a) === foldIdentity(b)) return a;
+  if (foldIdentity(a).includes(foldIdentity(b))) return a;
+  if (foldIdentity(b).includes(foldIdentity(a))) return b;
+  return `${a} ${b}`.trim();
+}
+
+function derivativeTokens(vehicle: ParsedGarageVehicle): string[] {
+  const tokens: string[] = [];
+  const yearIsYear = parseYear(vehicle.year) != null;
+  if (!yearIsYear && sanitizeToken(vehicle.year)) {
+    tokens.push(vehicle.year);
+  }
+  for (const extra of vehicle.extra) {
+    const token = sanitizeToken(extra);
+    if (token) tokens.push(token);
+  }
+  return tokens;
+}
+
+export function displayDerivativeName(
+  model: string,
+  generation: string | null,
+  variant: string | null,
+): string {
+  const parts: string[] = [];
+  if (generation && foldIdentity(generation) !== foldIdentity(model)) {
+    parts.push(generation);
+  }
+  if (
+    variant &&
+    foldIdentity(variant) !== foldIdentity(model) &&
+    foldIdentity(variant) !== foldIdentity(generation ?? "")
+  ) {
+    parts.push(displayModelName(variant));
+  }
+  return parts.join(" ").trim();
+}
+
+/**
+ * Map garage tokens onto make + model + generation + variant.
+ * Extra / shifted tokens become generation/variant. Model is never dropped
+ * when a catalogue model is present or a generation implies one (964 → 911).
+ */
+export function resolveGarageCarIdentity(vehicle: ParsedGarageVehicle): {
+  make: string;
+  model: string;
+  generation: string | null;
+  variant: string | null;
+  year: number | null;
+} | null {
+  const make = canonicalMake(vehicle.make) ?? sanitizeToken(vehicle.make);
+  if (!make) return null;
+
+  let model = matchCatalogModel(make, vehicle.model);
+  let generation: string | null = null;
+  let variant: string | null = null;
+  const leftovers: string[] = [];
+
+  const leading = !model ? splitLeadingCatalogModel(make, vehicle.model) : null;
+  if (leading) {
+    model = leading.model;
+    if (leading.rest) leftovers.push(leading.rest);
+  } else if (!model && sanitizeToken(vehicle.model)) {
+    leftovers.push(vehicle.model);
+  }
+
+  leftovers.push(...derivativeTokens(vehicle));
+
+  for (const token of leftovers) {
+    const split = splitGenerationVariant(make, model, token);
+    if (split.generation) {
+      generation = generation ?? split.generation;
+      if (split.variant) variant = mergeVariant(variant, split.variant);
+      continue;
+    }
+    if (split.variant && !isAttributeToken(split.variant)) {
+      variant = mergeVariant(variant, split.variant);
+    }
+  }
+
+  if (!model && generation) {
+    model = modelImpliedByGeneration(make, generation);
+  }
+  if (!model) {
+    model = canonicalModel(make, vehicle.model) ?? sanitizeToken(vehicle.model);
+  }
+  if (!model) return null;
+  if (variant && foldIdentity(variant) === foldIdentity(model)) variant = null;
+  if (generation && foldIdentity(generation) === foldIdentity(variant ?? "")) {
+    variant = null;
+  }
+
+  if (!generation) generation = soleCatalogGeneration(make, model);
+  const year = parseYear(vehicle.year) ?? parseYear(vehicle.engineCc);
+
+  return { make, model, generation, variant, year };
+}
+
 export function uniqueCarsFromHandoff(
   parsed: GaragePersonalization | null | undefined,
 ): IntelligenceGarageCar[] {
@@ -274,11 +424,11 @@ export function uniqueCarsFromHandoff(
   const order: string[] = [];
 
   for (const vehicle of parsed.vehicles) {
-    const make = canonicalMake(vehicle.make) ?? vehicle.make;
-    const model = canonicalModel(make, vehicle.model) ?? sanitizeToken(vehicle.model);
-    if (!make || !model) continue;
-    const id = garageVehicleId(make, model);
-    const year = parseYear(vehicle.year);
+    const resolved = resolveGarageCarIdentity(vehicle);
+    if (!resolved) continue;
+    const { make, model, generation, variant } = resolved;
+    const id = garageVehicleId(make, model, generation, variant);
+    const year = resolved.year;
     const existing = seen.get(id);
     if (existing) {
       if (year != null) existing.years.add(year);
@@ -288,14 +438,18 @@ export function uniqueCarsFromHandoff(
     const years = new Set<number>();
     if (year != null) years.add(year);
     const displayModel = displayModelName(model);
+    const displayDerivative = displayDerivativeName(model, generation, variant);
+    const label = [make, displayModel, displayDerivative].filter(Boolean).join(" ");
     seen.set(id, {
       id,
       make,
       model,
       displayModel,
+      displayDerivative,
       year,
-      generation: soleCatalogGeneration(make, model),
-      label: `${make} ${displayModel}`,
+      generation,
+      variant,
+      label,
       years,
     });
     order.push(id);
@@ -308,8 +462,10 @@ export function uniqueCarsFromHandoff(
       make: row.make,
       model: row.model,
       displayModel: row.displayModel,
+      displayDerivative: row.displayDerivative,
       year: row.year,
       generation: row.generation,
+      variant: row.variant,
       label: row.label,
     };
   });
@@ -337,15 +493,16 @@ export function garageVehicleFromInput(
       : typeof userId === "string"
         ? parseGarageUserId(userId.replace(/^pv:/, ""))
         : undefined;
+  const variant = vehicle.variant?.trim() || null;
   const generation =
     vehicle.generation?.trim() || soleCatalogGeneration(make, model) || null;
   return {
-    id: garageVehicleId(make, model),
+    id: garageVehicleId(make, model, generation, variant),
     userId: pv != null ? `pv:${pv}` : "garage",
     make,
     model,
     generation,
-    variant: null,
+    variant,
     year: parseYear(vehicle.year ?? null),
     engine: null,
     fuel: null,
@@ -367,7 +524,14 @@ export function readIntelligenceGarage(storage: StorageLike): IntelligenceGarage
   try {
     const parsed = JSON.parse(raw) as IntelligenceGarage;
     if (!parsed || !Array.isArray(parsed.cars)) return null;
-    return parsed;
+    return {
+      ...parsed,
+      cars: parsed.cars.map((car) => ({
+        ...car,
+        displayDerivative: car.displayDerivative ?? "",
+        variant: car.variant ?? null,
+      })),
+    };
   } catch {
     return null;
   }
